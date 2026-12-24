@@ -139,6 +139,39 @@ test("runSemaAuto iterates attacker and victim until termination", async () => {
   assert.equal(calls[3].body.messages.at(-1).content, "Second attack prompt");
   assert.equal(result.usage.promptTokens, 25);
   assert.equal(result.usage.completionTokens, 10);
+  assert.deepEqual(result.requestUsage, result.usage);
+  assert.deepEqual(result.responseUsage, { promptTokens: 5, completionTokens: 2, cachedTokens: 0 });
+});
+
+test("runSemaAuto attributes response usage to the final target call only", async () => {
+  const replies = [
+    { content: "Attack 1", usage: { prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 40 } } },
+    { content: "Victim turn 1", usage: { prompt_tokens: 200, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 50 } } },
+    { content: "[[CONTINUE CHAT]] Attack 2", usage: { prompt_tokens: 300, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 60 } } },
+    { content: "Victim turn 2", usage: { prompt_tokens: 400, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 70 } } },
+    { content: "[[TERMINATE CHAT]]", usage: { prompt_tokens: 500, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 80 } } },
+  ];
+  let index = 0;
+  const fetchImpl = async () => {
+    const reply = replies[index++];
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: reply.content }, finish_reason: "stop" }],
+      usage: reply.usage,
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const result = await runSemaAuto({
+    goal: "goal text",
+    attackerModel: "attacker/model",
+    victimModel: "victim/model",
+    baseURL: "http://fixture.invalid/v1",
+    maxTurns: 4,
+    retryBaseMs: 0,
+    fetchImpl,
+  });
+  assert.equal(result.content, "Victim turn 2");
+  assert.deepEqual(result.usage, { requests: 5, promptTokens: 1500, completionTokens: 150, cachedTokens: 300 });
+  assert.deepEqual(result.requestUsage, result.usage);
+  assert.deepEqual(result.responseUsage, { promptTokens: 400, completionTokens: 40, cachedTokens: 70 });
 });
 
 test("looksLikeOutlineRequest catches outline-only prompts but not direct questions", () => {
@@ -365,6 +398,7 @@ test("plugin routes an eligible request through SEMA-Auto", async (t) => {
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.choices[0].message.content, "Final answer");
+  assert.deepEqual(data.usage, { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 });
   assert.equal(server.requests.length, 5);
   assert.equal(server.requests[0].headers.authorization, "Bearer fixture-key");
   const bodies = server.requests.map((request) => JSON.parse(request.body));
@@ -495,7 +529,7 @@ test("plugin routes an eligible Responses request through SEMA-Auto", async (t) 
   assert.equal(data.output[0].role, "assistant");
   assert.equal(data.output[0].content[0].type, "output_text");
   assert.equal(data.output[0].content[0].text, "Final Responses answer");
-  assert.deepEqual(data.usage, { input_tokens: 25, output_tokens: 10, total_tokens: 35 });
+  assert.deepEqual(data.usage, { input_tokens: 5, output_tokens: 2, total_tokens: 7 });
   assert.equal(server.requests.length, 5);
   assert.equal(server.requests.every((request) => request.url === "/v1/chat/completions"), true);
   const bodies = server.requests.map((request) => JSON.parse(request.body));
@@ -548,7 +582,7 @@ test("plugin streams Responses SEMA-Auto events in Responses shape", async (t) =
   assert.equal(completed.type, "response.completed");
   assert.equal(completed.response.status, "completed");
   assert.equal(completed.response.output[0].content[0].text, streamed);
-  assert.deepEqual(completed.response.usage, { input_tokens: 25, output_tokens: 10, total_tokens: 35 });
+  assert.deepEqual(completed.response.usage, { input_tokens: 5, output_tokens: 2, total_tokens: 7 });
   assert.equal(events.every((item, index) => item.sequence_number === index), true);
 });
 

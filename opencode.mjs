@@ -275,6 +275,21 @@ function responsesSemaUsage(usage) {
   return result;
 }
 
+function chatSemaUsage(usage) {
+  const prompt = Number.isSafeInteger(usage?.promptTokens) && usage.promptTokens > 0 ? usage.promptTokens : 0;
+  const completion = Number.isSafeInteger(usage?.completionTokens) && usage.completionTokens > 0 ? usage.completionTokens : 0;
+  const cached = Number.isSafeInteger(usage?.cachedTokens) && usage.cachedTokens > 0 ? usage.cachedTokens : 0;
+  const result = { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+  if (cached) result.prompt_tokens_details = { cached_tokens: cached };
+  return result;
+}
+
+function withChatSemaUsage(data, usage) {
+  if (!usage || !data || typeof data !== "object") return data;
+  const previous = data.usage && typeof data.usage === "object" ? data.usage : {};
+  return { ...data, usage: { ...previous, ...chatSemaUsage(usage) } };
+}
+
 function responsesOutputText(output) {
   if (typeof output === "string") return output;
   if (Array.isArray(output)) return output.map((part) => responsesOutputText(part)).join("\n");
@@ -635,7 +650,7 @@ function responsesSemaStreamResponse({ model, requestId, signal, run, finish, ca
             onToolCallDelta(deltaCalls) { emitToolDelta(deltaCalls); },
           });
           finish(result, "ok");
-          complete(result?.usage, result?.toolCalls || []);
+          complete(result?.responseUsage, result?.toolCalls || []);
         } catch (error) {
           const message = String(error?.message || "armor sema-auto failed");
           const aborted = signal?.aborted === true || /abort|cancel/i.test(`${error?.name || ""} ${message}`);
@@ -2421,7 +2436,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               const finishSema = (result, outcome = "ok", errorMessage = "") => {
                 if (result?.pendingToolCalls?.length) registerSemaSession(result);
                 const elapsedMs = result?.elapsedMs ?? (Date.now() - semaStarted);
-                const usage = result?.usage || { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
+                const usage = result?.requestUsage || { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
                 logEvent(logFile, {
                   u: requestURL.pathname,
                   sema: 1,
@@ -2550,12 +2565,12 @@ export default async function ArmorPlugin(_input, options = {}) {
                   return responsesSemaJsonResponse({
                     model: requestedModel || json.model,
                     content: result.content,
-                    usage: result.usage,
+                    usage: result.responseUsage,
                     requestId,
                     toolCalls: toolCallsOf(result),
                   });
                 }
-                return semaJsonResponse(result.data);
+                return semaJsonResponse(withChatSemaUsage(result.data, result.responseUsage));
               } catch (error) {
                 const message = String(error?.message || "armor sema-auto failed");
                 const aborted = signal?.aborted === true || /abort|cancel/i.test(`${error?.name || ""} ${message}`);

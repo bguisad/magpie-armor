@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.47 — SEMA 响应用量修正与文档重写
+
+- **SEMA 响应用量分列**：Chat Completions 与 Responses API 的 SEMA 响应 `usage` 只返回最终目标模型调用量；SEMA 性能时间线、历史和用量账本仍记录请求内的攻击器与目标模型全部调用，避免多轮流程把总消耗误报给客户端。
+- **续轮用量**：Chat 与 Responses 工具续轮恢复 SEMA 会话时，同步保留最终目标调用与请求累计用量；流式 `response.completed` 的 usage 与响应体保持一致。
+- **README 与上手图重写**：把安装、登录（默认本地网关 API Key 可填 `123`）、`armor/` 模型选择、GPT 改写、SEMA-Auto 与常见问题放到前面；新增 SEMA-Auto 设置示意，更新快速上手图。
+- **模板保持不变**：保留原有 GPT-6.2 / SEMA `e3b17` 提示词模板，不引入外部 skill 手册。
+- **验证**：`npm test` **192/192 通过**；`git diff --check` 干净。
+
 ## 0.3.46 — SEMA-Auto 工具调用与续轮恢复
 
 - **SEMA 工具透传**：调用方的 `tools` / `tool_choice` / `parallel_tool_calls` 会传给目标模型，攻击器保持纯文本规划；Chat Completions 与 Responses API 均支持非流式和流式工具调用。

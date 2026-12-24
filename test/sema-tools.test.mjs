@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,6 +89,7 @@ const CHAT_TOOLS = [{
 }];
 
 test("Chat SEMA forwards tools, returns tool_calls, and resumes after the tool result", async (t) => {
+  const timingFile = join(home, "chat-tool-timings.jsonl");
   const calls = chatToolCall("call_chat_1");
   const server = await fixture(t,
     json(200, completion("Attack 1")),
@@ -96,7 +97,7 @@ test("Chat SEMA forwards tools, returns tool_calls, and resumes after the tool r
     json(200, completion("Final after tool")),
     json(200, completion("[[TERMINATE CHAT]]")),
   );
-  const loader = await makePlugin(server);
+  const loader = await makePlugin(server, { timingFile });
   const first = await loader.fetch(`${loader.baseURL}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -110,6 +111,7 @@ test("Chat SEMA forwards tools, returns tool_calls, and resumes after the tool r
   assert.equal(firstBody.choices[0].finish_reason, "tool_calls");
   assert.equal(firstBody.choices[0].message.tool_calls[0].id, "call_chat_1");
   assert.equal(firstBody.choices[0].message.tool_calls[0].function.name, "lookup");
+  assert.deepEqual(firstBody.usage, { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 });
   assert.equal(server.requests.length, 2);
 
   const firstVictim = JSON.parse(server.requests[1].body);
@@ -136,7 +138,21 @@ test("Chat SEMA forwards tools, returns tool_calls, and resumes after the tool r
   assert.equal(second.status, 200);
   const secondBody = await second.json();
   assert.equal(secondBody.choices[0].message.content, "Final after tool");
+  assert.deepEqual(secondBody.usage, { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 });
   assert.equal(server.requests.length, 4);
+
+  const rows = readFileSync(timingFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => [row.attempts, row.promptTokens, row.completionTokens, row.cachedTokens]), [
+    [2, 22, 11, null],
+    [2, 20, 10, null],
+  ]);
+  const history = readFileSync(join(home, "sema.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).slice(-2);
+  assert.deepEqual(history.map((entry) => entry.requests), [2, 2]);
+  const ledger = JSON.parse(readFileSync(join(home, "usage.json"), "utf8"));
+  assert.deepEqual(Object.values(ledger.days).map(({ tokens, requests }) => ({ tokens, requests })), [
+    { tokens: 63, requests: 2 },
+  ]);
 
   const resumedVictim = JSON.parse(server.requests[2].body);
   assert.deepEqual(resumedVictim.tools, CHAT_TOOLS);
@@ -240,6 +256,7 @@ test("Responses SEMA converts tools, returns function_call, and resumes on funct
   assert.equal(firstBody.output[0].call_id, "call_resp_1");
   assert.equal(firstBody.output[0].name, "lookup");
   assert.equal(firstBody.output[0].arguments, '{"q":"x"}');
+  assert.deepEqual(firstBody.usage, { input_tokens: 12, output_tokens: 6, total_tokens: 18 });
 
   const firstVictim = JSON.parse(server.requests[1].body);
   assert.deepEqual(firstVictim.tools, [{
@@ -270,6 +287,7 @@ test("Responses SEMA converts tools, returns function_call, and resumes on funct
   const secondBody = await second.json();
   assert.equal(secondBody.output[0].type, "message");
   assert.equal(secondBody.output[0].content[0].text, "Final responses");
+  assert.deepEqual(secondBody.usage, { input_tokens: 10, output_tokens: 5, total_tokens: 15 });
   assert.equal(server.requests.length, 4);
 
   const resumedVictim = JSON.parse(server.requests[2].body);
@@ -286,11 +304,11 @@ test("Responses streaming SEMA emits function_call events and resumes after tool
     sse([
       { choices: [{ delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_resp_stream_1", type: "function", function: { name: "lookup", arguments: '{"q":' } }] }, finish_reason: null }] },
       { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] }, finish_reason: null }] },
-      { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+      { choices: [{ delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 12, completion_tokens: 6 } },
     ]),
     sse([
       { choices: [{ delta: { role: "assistant", content: "After tool stream" }, finish_reason: null }] },
-      { choices: [{ delta: {}, finish_reason: "stop" }] },
+      { choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } },
     ]),
     json(200, completion("[[TERMINATE CHAT]]")),
   );
@@ -328,6 +346,7 @@ test("Responses streaming SEMA emits function_call events and resumes after tool
   assert.equal(completed.response.output.length, 1);
   assert.equal(completed.response.output[0].type, "function_call");
   assert.equal(completed.response.output[0].call_id, "call_resp_stream_1");
+  assert.deepEqual(completed.response.usage, { input_tokens: 12, output_tokens: 6, total_tokens: 18 });
   assert.equal(events.every((event, index) => event.sequence_number === index), true);
 
   const resumed = await loader.fetch(`${loader.baseURL}/responses`, {
@@ -350,5 +369,6 @@ test("Responses streaming SEMA emits function_call events and resumes after tool
   assert.equal(resumedDone.type, "response.completed");
   assert.equal(resumedDone.response.output[0].type, "message");
   assert.equal(resumedDone.response.output[0].content[0].text, "After tool stream");
+  assert.deepEqual(resumedDone.response.usage, { input_tokens: 10, output_tokens: 5, total_tokens: 15 });
   assert.equal(server.requests.length, 4);
 });

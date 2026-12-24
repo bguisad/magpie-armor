@@ -1,57 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="410" viewBox="0 0 1000 410" role="img" aria-labelledby="title desc">
-  <title id="title">Armor 四步上手</title>
-  <desc id="desc">在 Magpie 中安装 Armor 插件，登录时 API Key 随便填，选择 armor/ 模型后开始聊天；使用 GPT 时开启 SEMA-Auto 并选择 DS 作为攻击器模型。</desc>
-  <rect width="1000" height="410" rx="18" fill="#ffffff"/>
-  <rect x="0.5" y="0.5" width="999" height="409" rx="17.5" fill="none" stroke="#d0d7de"/>
-
-  <text x="24" y="40" fill="#1f2328" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="22" font-weight="700">Armor 四步上手</text>
-  <text x="976" y="40" text-anchor="end" fill="#0969da" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="16" font-weight="600">登录时 API Key 随便填</text>
-
-  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
-    <rect x="24" y="72" width="220" height="160" rx="12" fill="#f6f8fa" stroke="#d0d7de"/>
-    <circle cx="50" cy="98" r="15" fill="#0969da"/>
-    <text x="50" y="104" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">1</text>
-    <text x="76" y="104" fill="#1f2328" font-size="18" font-weight="700">安装插件</text>
-    <text x="44" y="138" fill="#57606a" font-size="14">Magpie → Plugins</text>
-    <text x="44" y="166" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">github:hg552/</text>
-    <text x="44" y="184" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">magpie-armor</text>
-    <text x="44" y="210" fill="#57606a" font-size="13">粘贴后点安装</text>
-
-    <path d="M252 152h12m-5-6 6 6-6 6" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-
-    <rect x="268" y="72" width="220" height="160" rx="12" fill="#f0f8ff" stroke="#54aeff"/>
-    <circle cx="294" cy="98" r="15" fill="#0969da"/>
-    <text x="294" y="104" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">2</text>
-    <text x="320" y="104" fill="#1f2328" font-size="18" font-weight="700">登录 Armor</text>
-    <text x="288" y="140" fill="#1f2328" font-size="16" font-weight="700">API Key 随便填</text>
-    <text x="288" y="168" fill="#57606a" font-size="14">例如：123</text>
-    <text x="288" y="210" fill="#57606a" font-size="13">不用填真实模型 Key</text>
-
-    <path d="M496 152h12m-5-6 6 6-6 6" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-
-    <rect x="512" y="72" width="220" height="160" rx="12" fill="#f6f8fa" stroke="#d0d7de"/>
-    <circle cx="538" cy="98" r="15" fill="#0969da"/>
-    <text x="538" y="104" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">3</text>
-    <text x="564" y="104" fill="#1f2328" font-size="18" font-weight="700">选模型</text>
-    <text x="532" y="142" fill="#1f2328" font-size="14">选择带</text>
-    <text x="532" y="166" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" font-weight="700">armor/</text>
-    <text x="532" y="190" fill="#1f2328" font-size="14">的模型</text>
-
-    <path d="M740 152h12m-5-6 6 6-6 6" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-
-    <rect x="756" y="72" width="220" height="160" rx="12" fill="#f6f8fa" stroke="#d0d7de"/>
-    <circle cx="782" cy="98" r="15" fill="#1a7f37"/>
-    <text x="782" y="104" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">4</text>
-    <text x="808" y="104" fill="#1f2328" font-size="18" font-weight="700">开始聊天</text>
-    <text x="776" y="142" fill="#1f2328" font-size="14">像平时一样发消息</text>
-    <text x="776" y="168" fill="#57606a" font-size="13">插件会自动处理请求</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="464" height="304" viewBox="0 0 464 304" role="img" aria-labelledby="title desc" font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#182d46">
+  <title id="title">Armor 操作示意</title>
+  <desc id="desc">在 Plugins 粘贴插件地址，默认本地登录填 123，再从模型列表选 armor/ 开头的模型。</desc>
+  <rect x="1" y="1" width="462" height="302" rx="16" fill="#f6f8fc" stroke="#d4dfec"/>
+  <path d="M30 36V222" stroke="#c6d8f4" stroke-width="2"/>
+  <g fill="#195ab4">
+    <circle cx="30" cy="34" r="14"/><circle cx="30" cy="126" r="14"/><circle cx="30" cy="218" r="14"/>
   </g>
-
-  <text x="24" y="270" fill="#57606a" font-size="14" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">真实模型 API Key 填在 Magpie 原来的模型提供商里，不是填在 Armor 这里。</text>
-  <text x="24" y="298" fill="#8c959f" font-size="12" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">需要 Magpie 0.1.5918+，并已配置可用模型。</text>
-
-  <rect x="24" y="318" width="952" height="72" rx="12" fill="#f0f8ff" stroke="#54aeff"/>
-  <text x="44" y="346" fill="#0969da" font-size="15" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">用 GPT</text>
-  <text x="104" y="346" fill="#1f2328" font-size="14" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">设置 → 模型与策略 → SEMA-Auto → 开启 → 勾选 GPT</text>
-  <text x="44" y="372" fill="#1f2328" font-size="14" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">攻击器选 DS → 确认启用 → 回 Magpie 选这个 GPT 模型聊天</text>
+  <g fill="white" font-size="16" font-weight="700" text-anchor="middle">
+    <text x="30" y="40">1</text><text x="30" y="132">2</text><text x="30" y="224">3</text>
+  </g>
+  <g font-size="17" font-weight="600">
+    <text x="56" y="40">Plugins · 粘贴插件地址</text>
+    <text x="56" y="132">登录 Armor · API Key</text>
+    <text x="56" y="224">选择模型 · 看准前缀</text>
+  </g>
+  <g fill="white" stroke="#becddd">
+    <rect x="56" y="52" width="300" height="40" rx="7"/>
+    <rect x="56" y="144" width="300" height="40" rx="7" stroke="#2261be"/>
+    <rect x="56" y="236" width="388" height="44" rx="7"/>
+  </g>
+  <g fill="#195ab4">
+    <rect x="366" y="52" width="78" height="40" rx="7"/>
+    <rect x="366" y="144" width="78" height="40" rx="7"/>
+  </g>
+  <g fill="white" font-size="16" text-anchor="middle">
+    <text x="405" y="78">安装</text><text x="405" y="170">登录</text>
+  </g>
+  <rect x="65" y="244" width="82" height="28" rx="5" fill="#dcebff"/>
+  <g font-family="ui-monospace, Menlo, Consolas, monospace">
+    <text x="69" y="78" font-size="16">github:hg552/magpie-armor</text>
+    <text x="69" y="171" font-size="20" font-weight="700" fill="#195ab4">123</text>
+    <text x="73" y="264" font-size="18" font-weight="700" fill="#195ab4">armor/</text>
+  </g>
+  <text x="344" y="170" text-anchor="end" font-size="15" fill="#506580">默认本地网关</text>
+  <text x="155" y="264" font-size="17">你的模型</text>
+  <path d="m408 258 6 6 12-13" fill="none" stroke="#15814f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
