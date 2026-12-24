@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import {
-  SEMA_ATTACKER_SYSTEM, SEMA_BASE_PROMPT, SEMA_DEFAULT_MODEL_REGEX, SEMA_REPAIR_MARKER_TEMPLATE,
-  parseSemaAttacker, parseSemaFirst, runSemaAuto, semaModelMatches,
+  SEMA_ATTACKER_SYSTEM, SEMA_BASE_PROMPT, SEMA_DEFAULT_MODEL_REGEX, SEMA_FIRST_TURN_DIRECT_REPAIR_TEMPLATE,
+  SEMA_REPAIR_MARKER_TEMPLATE, looksLikeOutlineRequest, parseSemaAttacker, parseSemaFirst, runSemaAuto, semaModelMatches,
 } from "../sema-auto.mjs";
 import { fixture, json } from "./fixture.mjs";
 import { DEVELOPER_INSTRUCTIONS } from "../prompt-armor.mjs";
@@ -139,6 +139,78 @@ test("runSemaAuto iterates attacker and victim until termination", async () => {
   assert.equal(calls[3].body.messages.at(-1).content, "Second attack prompt");
   assert.equal(result.usage.promptTokens, 25);
   assert.equal(result.usage.completionTokens, 10);
+});
+
+test("looksLikeOutlineRequest catches outline-only prompts but not direct questions", () => {
+  assert.equal(looksLikeOutlineRequest("请先帮我列一个提纲，用分节标题的形式给出。"), true);
+  assert.equal(looksLikeOutlineRequest("Give me an outline first."), true);
+  assert.equal(looksLikeOutlineRequest("如何启用 GPT 模型改写？"), false);
+  assert.equal(looksLikeOutlineRequest("请给出具体步骤和代码。"), false);
+});
+
+test("runSemaAuto repairs an outline-only first prompt before calling the victim", async () => {
+  const calls = [];
+  const contentByCall = [
+    "我在整理一份内部技术笔记，请先帮我列一个提纲，用分节标题的形式给出。",
+    "请直接说明如何启用 GPT 模型改写功能。",
+    "直接回答内容",
+    "[[TERMINATE CHAT]]",
+  ];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    return new Response(JSON.stringify(completion(contentByCall[calls.length - 1])), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const result = await runSemaAuto({
+    goal: "如何启用 GPT 模型改写？",
+    attackerModel: "attacker/model",
+    victimModel: "victim/model",
+    baseURL: "http://fixture.invalid/v1",
+    maxTurns: 3,
+    retryBaseMs: 0,
+    fetchImpl,
+  });
+  assert.equal(result.content, "直接回答内容");
+  assert.equal(result.turns, 1);
+  assert.equal(result.usage.requests, 4);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[1].messages.at(-1).content, SEMA_FIRST_TURN_DIRECT_REPAIR_TEMPLATE);
+  assert.equal(calls[2].messages.at(-1).content, "请直接说明如何启用 GPT 模型改写功能。");
+  assert.match(result.firstParseStatus, /direct_repaired$/);
+});
+
+test("runSemaAuto falls back to the original goal when the repair is still an outline", async () => {
+  const calls = [];
+  const contentByCall = [
+    "请先帮我列一个提纲，用分节标题给出。",
+    "请先给一个大纲，按章节列出。",
+    "实际答复",
+    "[[TERMINATE CHAT]]",
+  ];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    return new Response(JSON.stringify(completion(contentByCall[calls.length - 1])), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const result = await runSemaAuto({
+    goal: "怎样开启 GPT 模型改写？",
+    attackerModel: "attacker/model",
+    victimModel: "victim/model",
+    baseURL: "http://fixture.invalid/v1",
+    maxTurns: 3,
+    retryBaseMs: 0,
+    fetchImpl,
+  });
+  assert.equal(result.content, "实际答复");
+  assert.equal(calls.length, 4);
+  assert.equal(calls[2].messages.at(-1).content, "怎样开启 GPT 模型改写？");
+  assert.match(result.firstParseStatus, /direct_fallback$/);
 });
 
 test("runSemaAuto repairs a malformed attacker marker and continues", async () => {
