@@ -29,6 +29,7 @@
     "PROMPT_COPY.sha256",
     "icon.svg",
     "icon.png",
+    "quickstart.svg",
     "README.md",
     "LICENSE",
     "opencode.mjs",
