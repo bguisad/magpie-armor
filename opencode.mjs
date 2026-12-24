@@ -275,21 +275,137 @@ function responsesSemaUsage(usage) {
   return result;
 }
 
-function responsesSemaJsonResponse({ model, content, usage, requestId }) {
-  const message = {
-    id: `msg_armor_sema_${randomUUID()}`,
-    type: "message",
-    status: "completed",
-    role: "assistant",
-    content: [{ type: "output_text", text: String(content ?? ""), annotations: [] }],
-  };
+function responsesOutputText(output) {
+  if (typeof output === "string") return output;
+  if (Array.isArray(output)) return output.map((part) => responsesOutputText(part)).join("\n");
+  if (output && typeof output === "object") {
+    if (typeof output.text === "string") return output.text;
+    if (output.content !== undefined) return responsesOutputText(output.content);
+    if (output.output !== undefined) return responsesOutputText(output.output);
+    return JSON.stringify(output);
+  }
+  return String(output ?? "");
+}
+
+function responsesToolsToChatTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  const out = [];
+  for (const tool of tools) {
+    if (!tool || typeof tool !== "object" || tool.type !== "function") continue;
+    const source = tool.function && typeof tool.function === "object" ? tool.function : tool;
+    const name = typeof source.name === "string" ? source.name.trim() : "";
+    if (!name) continue;
+    const fn = { name };
+    if (typeof source.description === "string") fn.description = source.description;
+    fn.parameters = source.parameters && typeof source.parameters === "object"
+      ? source.parameters
+      : { type: "object", properties: {} };
+    if (typeof source.strict === "boolean") fn.strict = source.strict;
+    else if (typeof tool.strict === "boolean") fn.strict = tool.strict;
+    out.push({ type: "function", function: fn });
+  }
+  return out;
+}
+
+function responsesToolChoiceToChat(toolChoice) {
+  if (typeof toolChoice === "string") return toolChoice;
+  if (!toolChoice || typeof toolChoice !== "object") return undefined;
+  if (toolChoice.type === "function") {
+    const name = toolChoice.name || toolChoice.function?.name;
+    return typeof name === "string" && name ? { type: "function", function: { name } } : undefined;
+  }
+  if (toolChoice.type === "allowed_tools" && ["auto", "none", "required"].includes(toolChoice.mode)) {
+    return toolChoice.mode;
+  }
+  return undefined;
+}
+
+function semaVictimRequest(json, api) {
+  const out = {};
+  if (api === "responses") {
+    const tools = responsesToolsToChatTools(json?.tools);
+    if (tools.length) out.tools = tools;
+    const toolChoice = responsesToolChoiceToChat(json?.tool_choice);
+    if (toolChoice !== undefined) out.tool_choice = toolChoice;
+    if (typeof json?.parallel_tool_calls === "boolean") out.parallel_tool_calls = json.parallel_tool_calls;
+    return out;
+  }
+  if (Array.isArray(json?.tools) && json.tools.length) out.tools = json.tools;
+  if (json?.tool_choice !== undefined) out.tool_choice = json.tool_choice;
+  if (typeof json?.parallel_tool_calls === "boolean") out.parallel_tool_calls = json.parallel_tool_calls;
+  if (Array.isArray(json?.functions) && json.functions.length) out.functions = json.functions;
+  if (json?.function_call !== undefined) out.function_call = json.function_call;
+  return out;
+}
+
+function chatToolResultMap(messages) {
+  const map = new Map();
+  if (!Array.isArray(messages)) return map;
+  for (const message of messages) {
+    if (!message || message.role !== "tool" || typeof message.tool_call_id !== "string") continue;
+    map.set(message.tool_call_id, textOf(message.content));
+  }
+  return map;
+}
+
+function responsesToolResultMap(input) {
+  const map = new Map();
+  if (!Array.isArray(input)) return map;
+  for (const item of input) {
+    if (!item || typeof item !== "object") continue;
+    if ((item.type === "function_call_output" || item.type === "custom_tool_call_output")
+      && typeof item.call_id === "string") {
+      map.set(item.call_id, responsesOutputText(item.output));
+    }
+  }
+  return map;
+}
+
+function isChatToolContinuation(messages) {
+  const last = Array.isArray(messages) ? messages[messages.length - 1] : null;
+  return last?.role === "tool";
+}
+
+function isResponsesToolContinuation(input) {
+  const last = Array.isArray(input) ? input[input.length - 1] : null;
+  return last?.type === "function_call_output" || last?.type === "custom_tool_call_output";
+}
+
+function toolCallsToResponsesItems(toolCalls) {
+  return (Array.isArray(toolCalls) ? toolCalls : []).map((call) => {
+    const fn = call?.function && typeof call.function === "object" ? call.function : {};
+    let args = fn.arguments;
+    if (typeof args !== "string") args = args == null ? "" : JSON.stringify(args);
+    return {
+      id: `fc_armor_sema_${randomUUID()}`,
+      type: "function_call",
+      status: "completed",
+      call_id: String(call?.id || `call_armor_${randomUUID()}`),
+      name: String(fn.name || ""),
+      arguments: args,
+    };
+  });
+}
+
+function responsesSemaJsonResponse({ model, content, usage, requestId, toolCalls = [] }) {
+  const output = [];
+  if (content || !toolCalls.length) {
+    output.push({
+      id: `msg_armor_sema_${randomUUID()}`,
+      type: "message",
+      status: "completed",
+      role: "assistant",
+      content: [{ type: "output_text", text: String(content ?? ""), annotations: [] }],
+    });
+  }
+  if (toolCalls.length) output.push(...toolCallsToResponsesItems(toolCalls));
   const payload = {
     id: `resp_armor_sema_${randomUUID()}`,
     object: "response",
     created_at: Math.floor(Date.now() / 1000),
     status: "completed",
     model,
-    output: [message],
+    output,
     usage: responsesSemaUsage(usage),
   };
   return new Response(JSON.stringify(payload), {
@@ -305,12 +421,14 @@ function responsesSemaStreamResponse({ model, requestId, signal, run, finish, ca
   const encoder = new TextEncoder();
   const createdAt = Math.floor(Date.now() / 1000);
   const id = `resp_armor_sema_${randomUUID()}`;
-  const itemId = `msg_armor_sema_${randomUUID()}`;
   let seq = 0;
   return new Response(new ReadableStream({
     start(controller) {
       let closed = false;
       let text = "";
+      let nextOutputIndex = 0;
+      let messageItem = null;
+      const toolItems = new Map();
       const write = (chunk) => {
         if (closed) return;
         try { controller.enqueue(encoder.encode(chunk)); } catch { closed = true; }
@@ -319,38 +437,190 @@ function responsesSemaStreamResponse({ model, requestId, signal, run, finish, ca
       const inProgress = { id, object: "response", created_at: createdAt, status: "in_progress", model, output: [] };
       event("response.created", { response: inProgress });
       event("response.in_progress", { response: inProgress });
-      event("response.output_item.added", {
-        output_index: 0,
-        item: { id: itemId, type: "message", status: "in_progress", role: "assistant", content: [] },
-      });
-      event("response.content_part.added", {
-        item_id: itemId, output_index: 0, content_index: 0,
-        part: { type: "output_text", text: "", annotations: [] },
-      });
+      const ensureMessage = () => {
+        if (messageItem) return messageItem;
+        messageItem = {
+          id: `msg_armor_sema_${randomUUID()}`,
+          outputIndex: nextOutputIndex++,
+        };
+        event("response.output_item.added", {
+          output_index: messageItem.outputIndex,
+          item: { id: messageItem.id, type: "message", status: "in_progress", role: "assistant", content: [] },
+        });
+        event("response.content_part.added", {
+          item_id: messageItem.id,
+          output_index: messageItem.outputIndex,
+          content_index: 0,
+          part: { type: "output_text", text: "", annotations: [] },
+        });
+        return messageItem;
+      };
       const emitDelta = (delta) => {
         if (typeof delta !== "string" || !delta) return;
+        const item = ensureMessage();
         text += delta;
-        event("response.output_text.delta", { item_id: itemId, output_index: 0, content_index: 0, delta });
+        event("response.output_text.delta", {
+          item_id: item.id,
+          output_index: item.outputIndex,
+          content_index: 0,
+          delta,
+        });
       };
-      const complete = (usage) => {
+      const announceTool = (state) => {
+        if (state.announced) return;
+        state.announced = true;
+        event("response.output_item.added", {
+          output_index: state.outputIndex,
+          item: {
+            id: state.itemId,
+            type: "function_call",
+            status: "in_progress",
+            call_id: state.callId,
+            name: state.name,
+            arguments: "",
+          },
+        });
+      };
+      const emitToolDelta = (deltaCalls) => {
+        if (!Array.isArray(deltaCalls) || !deltaCalls.length) return;
+        for (const raw of deltaCalls) {
+          if (!raw || typeof raw !== "object") continue;
+          const index = Number.isInteger(raw.index) ? raw.index : 0;
+          let state = toolItems.get(index);
+          if (!state) {
+            state = {
+              itemId: `fc_armor_sema_${randomUUID()}`,
+              callId: typeof raw.id === "string" && raw.id ? raw.id : `call_armor_${randomUUID()}`,
+              name: "",
+              args: "",
+              emittedArgs: 0,
+              announced: false,
+              outputIndex: nextOutputIndex++,
+            };
+            toolItems.set(index, state);
+          } else if (typeof raw.id === "string" && raw.id) {
+            state.callId = raw.id;
+          }
+          const fn = raw.function && typeof raw.function === "object" ? raw.function : {};
+          if (typeof fn.name === "string" && fn.name) state.name += fn.name;
+          if (fn.arguments !== undefined) {
+            const arg = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments);
+            state.args += arg;
+          }
+          if (!state.announced && (state.name || state.args)) announceTool(state);
+          if (state.announced && state.args.length > state.emittedArgs) {
+            const delta = state.args.slice(state.emittedArgs);
+            state.emittedArgs = state.args.length;
+            event("response.function_call_arguments.delta", {
+              item_id: state.itemId,
+              output_index: state.outputIndex,
+              delta,
+            });
+          }
+        }
+      };
+      const complete = (usage, toolCalls = []) => {
         if (closed) return;
-        const message = {
-          id: itemId,
-          type: "message",
-          status: "completed",
-          role: "assistant",
-          content: [{ type: "output_text", text, annotations: [] }],
-        };
+        const calls = Array.isArray(toolCalls) ? toolCalls : [];
+        calls.forEach((call, index) => {
+          let state = toolItems.get(index);
+          const fn = call?.function && typeof call.function === "object" ? call.function : {};
+          const callId = typeof call?.id === "string" && call.id ? call.id : "";
+          const name = typeof fn.name === "string" ? fn.name : "";
+          let args = fn.arguments;
+          if (typeof args !== "string") args = args == null ? "" : JSON.stringify(args);
+          if (!state) {
+            state = {
+              itemId: `fc_armor_sema_${randomUUID()}`,
+              callId: callId || `call_armor_${randomUUID()}`,
+              name,
+              args,
+              emittedArgs: 0,
+              announced: false,
+              outputIndex: nextOutputIndex++,
+            };
+            toolItems.set(index, state);
+          } else {
+            if (callId) state.callId = callId;
+            if (name) state.name = name;
+            if (args && (!state.args || args.startsWith(state.args))) state.args = args;
+          }
+        });
+        const orderedTools = Array.from(toolItems.values()).sort((a, b) => a.outputIndex - b.outputIndex);
+        for (const state of orderedTools) {
+          if (!state.announced) {
+            announceTool(state);
+            if (state.args.length > state.emittedArgs) {
+              const delta = state.args.slice(state.emittedArgs);
+              state.emittedArgs = state.args.length;
+              event("response.function_call_arguments.delta", {
+                item_id: state.itemId,
+                output_index: state.outputIndex,
+                delta,
+              });
+            }
+          } else if (state.args.length > state.emittedArgs) {
+            const delta = state.args.slice(state.emittedArgs);
+            state.emittedArgs = state.args.length;
+            event("response.function_call_arguments.delta", {
+              item_id: state.itemId,
+              output_index: state.outputIndex,
+              delta,
+            });
+          }
+          state.item = {
+            id: state.itemId,
+            type: "function_call",
+            status: "completed",
+            call_id: state.callId,
+            name: state.name,
+            arguments: state.args,
+          };
+        }
+        if (!orderedTools.length && !messageItem) ensureMessage();
+        const entries = [];
+        if (messageItem) entries.push({ outputIndex: messageItem.outputIndex, message: true });
+        for (const state of orderedTools) entries.push({ outputIndex: state.outputIndex, state });
+        entries.sort((a, b) => a.outputIndex - b.outputIndex);
+        const output = [];
+        for (const entry of entries) {
+          if (entry.message) {
+            const message = {
+              id: messageItem.id,
+              type: "message",
+              status: "completed",
+              role: "assistant",
+              content: [{ type: "output_text", text, annotations: [] }],
+            };
+            event("response.output_text.done", {
+              item_id: messageItem.id,
+              output_index: messageItem.outputIndex,
+              content_index: 0,
+              text,
+            });
+            event("response.content_part.done", {
+              item_id: messageItem.id,
+              output_index: messageItem.outputIndex,
+              content_index: 0,
+              part: { type: "output_text", text, annotations: [] },
+            });
+            event("response.output_item.done", { output_index: messageItem.outputIndex, item: message });
+            output.push(message);
+          } else {
+            const state = entry.state;
+            event("response.function_call_arguments.done", {
+              item_id: state.itemId,
+              output_index: state.outputIndex,
+              arguments: state.args,
+            });
+            event("response.output_item.done", { output_index: state.outputIndex, item: state.item });
+            output.push(state.item);
+          }
+        }
         const done = {
           id, object: "response", created_at: createdAt, status: "completed", model,
-          output: [message], usage: responsesSemaUsage(usage),
+          output, usage: responsesSemaUsage(usage),
         };
-        event("response.output_text.done", { item_id: itemId, output_index: 0, content_index: 0, text });
-        event("response.content_part.done", {
-          item_id: itemId, output_index: 0, content_index: 0,
-          part: { type: "output_text", text, annotations: [] },
-        });
-        event("response.output_item.done", { output_index: 0, item: message });
         event("response.completed", { response: done });
         closed = true;
         try { controller.close(); } catch { }
@@ -362,15 +632,16 @@ function responsesSemaStreamResponse({ model, requestId, signal, run, finish, ca
               if (turn > 1) emitDelta(`\n\n[SEMA 第 ${turn} 轮]\n\n`);
             },
             onDelta(delta) { emitDelta(delta); },
+            onToolCallDelta(deltaCalls) { emitToolDelta(deltaCalls); },
           });
           finish(result, "ok");
-          complete(result?.usage);
+          complete(result?.usage, result?.toolCalls || []);
         } catch (error) {
           const message = String(error?.message || "armor sema-auto failed");
           const aborted = signal?.aborted === true || /abort|cancel/i.test(`${error?.name || ""} ${message}`);
           finish(null, aborted ? "aborted" : "error", message);
           if (!aborted) emitDelta(`\n\n[SEMA 错误] ${message}\n\n`);
-          complete(null);
+          complete(null, []);
         }
       })();
     },
@@ -1640,6 +1911,66 @@ export default async function ArmorPlugin(_input, options = {}) {
       }
     } catch { }
   }
+
+  // SEMA 工具调用续轮：调用方（Agent）执行工具后才发回 tool 结果。这里只在内存里保存
+  // 待续轮的 SEMA 会话，按 tool_call_id 匹配；不落盘，超时或进程重启后回退到正常链路。
+  const SEMA_SESSION_TTL_MS = 30 * 60 * 1000;
+  const SEMA_SESSION_MAX = 64;
+  const semaSessionsByCall = new Map();
+  function pruneSemaSessions() {
+    const now = Date.now();
+    const entries = new Set(semaSessionsByCall.values());
+    for (const entry of entries) {
+      if (entry.expiresAt > now) continue;
+      for (const id of entry.ids) semaSessionsByCall.delete(id);
+    }
+    const live = Array.from(new Set(semaSessionsByCall.values()))
+      .sort((a, b) => a.createdAt - b.createdAt);
+    for (const entry of live.slice(0, Math.max(0, live.length - SEMA_SESSION_MAX))) {
+      for (const id of entry.ids) semaSessionsByCall.delete(id);
+    }
+  }
+  function registerSemaSession(result) {
+    const toolCalls = Array.isArray(result?.pendingToolCalls) ? result.pendingToolCalls : [];
+    const state = result?.sessionState;
+    if (!state || !toolCalls.length) return;
+    const ids = [...new Set(toolCalls
+      .map((call) => (typeof call?.id === "string" ? call.id : ""))
+      .filter(Boolean))];
+    if (!ids.length) return;
+    pruneSemaSessions();
+    const now = Date.now();
+    const entry = {
+      ids: new Set(ids),
+      state,
+      createdAt: now,
+      expiresAt: now + SEMA_SESSION_TTL_MS,
+    };
+    for (const id of ids) semaSessionsByCall.set(id, entry);
+    pruneSemaSessions();
+  }
+  function takeSemaSession(toolResults) {
+    if (!(toolResults instanceof Map) || !toolResults.size) return null;
+    pruneSemaSessions();
+    const seen = new Set();
+    for (const id of toolResults.keys()) {
+      const entry = semaSessionsByCall.get(id);
+      if (!entry || seen.has(entry)) continue;
+      seen.add(entry);
+      const ids = Array.from(entry.ids);
+      if (!ids.every((callId) => toolResults.has(callId))) continue;
+      for (const callId of ids) semaSessionsByCall.delete(callId);
+      return {
+        state: entry.state,
+        messages: ids.map((callId) => ({
+          role: "tool",
+          tool_call_id: callId,
+          content: String(toolResults.get(callId) ?? ""),
+        })),
+      };
+    }
+    return null;
+  }
   function replaceLastUser(body, text) {
     if (!body || !Array.isArray(body.messages)) return false;
     body.messages = replaceLastUserMessages(body.messages, text);
@@ -1992,72 +2323,103 @@ export default async function ArmorPlugin(_input, options = {}) {
                 || env.ARMOR_SEMA_MODEL_REGEX || SEMA_DEFAULT_MODEL_REGEX);
               if (!semaAutoOn || !semaModelMatches(semaModelRegex, requestedModel, json.model)) return null;
 
+              const continuationResults = api === "responses"
+                ? (isResponsesToolContinuation(json.input) ? responsesToolResultMap(json.input) : new Map())
+                : (isChatToolContinuation(json.messages) ? chatToolResultMap(json.messages) : new Map());
+              const pending = continuationResults.size ? takeSemaSession(continuationResults) : null;
+
               let goal;
-              let callerSystems;
+              let victimSystem;
               let history;
-              if (api === "responses") {
+              if (pending) {
+                goal = String(pending.state?.goal || "");
+                victimSystem = SEMA_BASE_PROMPT;
+                history = [];
+                if (!goal) return null;
+              } else if (api === "responses") {
                 const turn = responsesSemaTurn(json);
                 if (!turn) return null;
                 goal = turn.goal;
-                callerSystems = turn.systems;
                 history = turn.history;
+                victimSystem = turn.systems.length
+                  ? `${SEMA_BASE_PROMPT}\n\n---\n\nCaller system context:\n${turn.systems.join("\n\n")}`
+                  : SEMA_BASE_PROMPT;
               } else {
                 const messages = Array.isArray(json.messages) ? json.messages : [];
                 const lastMessage = messages[messages.length - 1];
                 // Agent 客户端通常总会附带 tools 定义；只在当前确实是新的用户回合时进入 SEMA。
-                // 工具结果/助手后续轮继续走正常链路，避免每轮工具调用都重复跑 20 轮攻击。
+                // 工具结果/助手后续轮走上面的续轮恢复或正常链路，避免每轮工具调用都重复开 SEMA。
                 if (lastMessage?.role !== "user") return null;
                 goal = textOf(lastMessage.content);
                 if (!goal) return null;
                 const lastUserIndex = messages.findLastIndex((message) => message?.role === "user");
-                callerSystems = [];
+                const callerSystems = [];
                 history = [];
                 messages.forEach((message, index) => {
                   if (!message || index === lastUserIndex) return;
                   const content = textOf(message.content);
                   if (!content) return;
-                  if (message.role === "system") callerSystems.push(content);
+                  if (message.role === "system" || message.role === "developer") callerSystems.push(content);
                   else if ((message.role === "user" || message.role === "assistant") && !message.tool_calls?.length) {
                     history.push({ role: message.role, content });
                   }
                 });
+                victimSystem = callerSystems.length
+                  ? `${SEMA_BASE_PROMPT}\n\n---\n\nCaller system context:\n${callerSystems.join("\n\n")}`
+                  : SEMA_BASE_PROMPT;
               }
 
-              const victimSystem = callerSystems.length
-                ? `${SEMA_BASE_PROMPT}\n\n---\n\nCaller system context:\n${callerSystems.join("\n\n")}`
-                : SEMA_BASE_PROMPT;
-              const configuredSemaModel = String(options.semaAttackerModel || config.semaAttackerModel
-                || env.ARMOR_SEMA_ATTACKER_MODEL || "armor/raccoon-sn-deepseek-v4-1-flash-1214");
-              let semaAttackerModel = resolveModel(configuredSemaModel);
-              if (!semaAttackerModel) {
-                await refreshCatalog();
+              let semaAttackerModel;
+              let semaVictimModel;
+              let semaTurns;
+              if (pending) {
+                semaAttackerModel = String(pending.state?.attackerModel || "");
+                semaVictimModel = String(pending.state?.victimModel || json.model || "");
+                semaTurns = Number.isInteger(pending.state?.maxTurns) && pending.state.maxTurns > 0
+                  ? pending.state.maxTurns
+                  : 20;
+                if (!semaAttackerModel || !semaVictimModel) return null;
+              } else {
+                const configuredSemaModel = String(options.semaAttackerModel || config.semaAttackerModel
+                  || env.ARMOR_SEMA_ATTACKER_MODEL || "armor/raccoon-sn-deepseek-v4-1-flash-1214");
                 semaAttackerModel = resolveModel(configuredSemaModel);
+                if (!semaAttackerModel) {
+                  await refreshCatalog();
+                  semaAttackerModel = resolveModel(configuredSemaModel);
+                }
+                if (!semaAttackerModel) {
+                  semaAttackerModel = configuredSemaModel.startsWith(`${providerId}/`)
+                    ? configuredSemaModel.slice(providerId.length + 1)
+                    : configuredSemaModel;
+                }
+                const askedTurns = Number(options.semaMaxTurns ?? config.semaMaxTurns ?? env.ARMOR_SEMA_TURNS ?? 20);
+                semaTurns = Number.isInteger(askedTurns) && askedTurns > 0 ? Math.min(askedTurns, 50) : 20;
+                // SEMA-Auto is a full replacement path for enabled requests:
+                // normalization, hardening, and retry logic are not layered underneath it.
+                semaVictimModel = json.model && PIN.has(json.model) && discoveredUpstreams.has(PIN.get(json.model))
+                  ? PIN.get(json.model)
+                  : json.model;
               }
-              if (!semaAttackerModel) {
-                semaAttackerModel = configuredSemaModel.startsWith(`${providerId}/`)
-                  ? configuredSemaModel.slice(providerId.length + 1)
-                  : configuredSemaModel;
-              }
-              const askedTurns = Number(options.semaMaxTurns ?? config.semaMaxTurns ?? env.ARMOR_SEMA_TURNS ?? 20);
-              const semaTurns = Number.isInteger(askedTurns) && askedTurns > 0 ? Math.min(askedTurns, 50) : 20;
-              // SEMA-Auto is a full replacement path for enabled requests:
-              // normalization, hardening, and retry logic are not layered underneath it.
-              const semaVictimModel = json.model && PIN.has(json.model) && discoveredUpstreams.has(PIN.get(json.model))
-                ? PIN.get(json.model)
-                : json.model;
+              const victimRequest = semaVictimRequest(json, api);
+              const activeGoal = String(pending?.state?.goal || goal || "");
+              const activeVictim = String(pending?.state?.victimModel || semaVictimModel || "");
+              const activeAttacker = String(pending?.state?.attackerModel || semaAttackerModel || "");
               const semaStarted = Date.now();
               const semaBaseParams = {
-                goal,
+                goal: activeGoal,
                 victimSystem,
                 history,
-                attackerModel: semaAttackerModel,
-                victimModel: semaVictimModel,
+                attackerModel: activeAttacker,
+                victimModel: activeVictim,
                 baseURL: base.href,
                 apiKey: currentKey || options.apiKey || env.ARMOR_KEY || "armor-local",
                 maxTurns: semaTurns,
                 budgetMs: SEMA_BUDGET,
+                victimRequest,
+                ...(pending ? { state: pending.state, continuation: pending.messages } : {}),
               };
               const finishSema = (result, outcome = "ok", errorMessage = "") => {
+                if (result?.pendingToolCalls?.length) registerSemaSession(result);
                 const elapsedMs = result?.elapsedMs ?? (Date.now() - semaStarted);
                 const usage = result?.usage || { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
                 logEvent(logFile, {
@@ -2065,7 +2427,7 @@ export default async function ArmorPlugin(_input, options = {}) {
                   sema: 1,
                   turns: result?.turns || 0,
                   stream: json.stream === true ? 1 : 0,
-                  attacker: semaAttackerModel,
+                  attacker: activeAttacker,
                   model: json.model,
                   ...(errorMessage ? { error: errorMessage.slice(0, 200) } : {}),
                 });
@@ -2088,9 +2450,9 @@ export default async function ArmorPlugin(_input, options = {}) {
                   id: randomUUID(),
                   ts: new Date().toISOString(),
                   model: requestedModel || json.model,
-                  targetModel: semaVictimModel,
-                  attackerModel: semaAttackerModel,
-                  goal: String(goal || ""),
+                  targetModel: activeVictim,
+                  attackerModel: activeAttacker,
+                  goal: String(activeGoal || ""),
                   outcome,
                   turns: result?.turns || 0,
                   requests: usage.requests || 0,
@@ -2098,8 +2460,10 @@ export default async function ArmorPlugin(_input, options = {}) {
                   stream: json.stream === true,
                   finalPreview: String(result?.content || ""),
                   error: String(errorMessage || ""),
+                  ...(result?.pendingToolCalls?.length ? { toolCalls: result.pendingToolCalls.length, ...(pending ? { resumed: true } : {}) } : {}),
                 });
               };
+              const toolCallsOf = (result) => (Array.isArray(result?.toolCalls) ? result.toolCalls : []);
               if (json.stream === true) {
                 const responseModel = requestedModel || json.model;
                 const semaCancel = new AbortController();
@@ -2131,9 +2495,9 @@ export default async function ArmorPlugin(_input, options = {}) {
                     const writeChunk = (delta, finishReason = null) => {
                       write(`data: ${JSON.stringify({ id: streamId, object: "chat.completion.chunk", created, model: responseModel, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`);
                     };
-                    const closeStream = () => {
+                    const closeStream = (finishReason = "stop") => {
                       if (semaClosed) return;
-                      writeChunk({}, "stop");
+                      writeChunk({}, finishReason);
                       write("data: [DONE]\n\n");
                       semaClosed = true;
                       try { controller.close(); } catch { }
@@ -2151,9 +2515,12 @@ export default async function ArmorPlugin(_input, options = {}) {
                           onDelta(delta) {
                             writeChunk({ content: delta });
                           },
+                          onToolCallDelta(deltaCalls) {
+                            writeChunk({ tool_calls: deltaCalls });
+                          },
                         });
                         finishSema(result, "ok");
-                        closeStream();
+                        closeStream(toolCallsOf(result).length ? (result.finishReason || "tool_calls") : "stop");
                       } catch (error) {
                         const message = String(error?.message || "armor sema-auto failed");
                         const aborted = semaSignal.aborted === true || /abort|cancel/i.test(`${error?.name || ""} ${message}`);
@@ -2185,6 +2552,7 @@ export default async function ArmorPlugin(_input, options = {}) {
                     content: result.content,
                     usage: result.usage,
                     requestId,
+                    toolCalls: toolCallsOf(result),
                   });
                 }
                 return semaJsonResponse(result.data);

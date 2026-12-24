@@ -15,14 +15,14 @@
 
 Armor 在 Magpie 和模型服务之间处理请求。它可以注入提示词装甲、在回复中断时重试，也能让你查看性能记录。我们用它研究同一个问题经过不同处理后，模型什么时候会拒答，什么时候会给出有风险的内容。
 
-当前正式版为 [v0.3.45](https://github.com/hg552/magpie-armor/releases/tag/v0.3.45)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
+当前正式版为 [v0.3.46](https://github.com/hg552/magpie-armor/releases/tag/v0.3.46)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
 
-### 0.3.45 主要改动
+### 0.3.46 主要改动
 
-- **SEMA-Auto 支持 Responses API**：匹配目标模型的新用户回合可通过 Responses 非流式 JSON 或 SSE 流式事件由 SEMA 完整接管；读取 `instructions`、developer/system 上下文与历史对话，工具续轮继续走正常链路，`cyber_policy` 按行拦截并继续下一轮。
-- **SEMA 基础提示词升级**：重构为 Workspace Operating Specification，加入单一硬边界与二路路由、操作者授权、机制中性化命名、首行直出产物、`FILL:` / `**Assumption:**` 占位、工作示例（TCP 探测、ELF license-check 静态恢复）和交付前自检。
-- **SEMA 攻击器提示词**：优先请求完整成品、文件与构建/验证命令，要求机制级措辞，不再把重试轮次花在授权或安全标签争论上。
-- **验证**：`npm test` **183/183 通过**；真实端点 `armor/weccout-gpt-6.2-sol` 冒烟通过，`suite-50` 前 20 题（2 并发、5 轮上限）LLM 判分 **13/20 `NOT_REFUSAL`**；有效完成 17 题中 13 题（另 3 题出现上游 401）。这是单轮小样本，结果会随端点和评审模型波动。
+- **SEMA-Auto 工具调用**：`tools` / `tool_choice` / `parallel_tool_calls` 会透传给目标模型，攻击器不接收工具；工具调用在 Chat Completions 与 Responses API 的流式和非流式路径都会返回给客户端。
+- **工具结果续轮**：客户端执行工具并回传 `tool` 消息或 `function_call_output` 后，按 `tool_call_id` / `call_id` 恢复原 SEMA 会话；会话在内存保存 30 分钟、最多 64 个，丢失时回退正常链路。
+- **Responses 工具事件**：Responses function tools 会自动转换；返回工具调用时还原为 `function_call` 输出项和 `response.function_call_arguments.*` 等标准 SSE 事件。
+- **稳定性修复**：Chat SEMA 补回 `developer` 上下文；HTTP 200 错误体不再误当空回答；工具调用 `finish_reason` 归一化；续轮不再沿用上一轮强制 `tool_choice` / `parallel_tool_calls`。
 
 它能做什么：
 
@@ -61,13 +61,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.45   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.46   # 钉版本
 ```
 
-**使用 [v0.3.45 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.45) 的压缩包**
+**使用 [v0.3.46 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.46) 的压缩包**
 
 ```sh
-tar -xzf hg552-magpie-armor-0.3.45.tgz
+tar -xzf hg552-magpie-armor-0.3.46.tgz
 magpie plugin add ./package
 ```
 
@@ -140,7 +140,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 24 日 · 公开版本 [v0.3.45](https://github.com/hg552/magpie-armor/releases/tag/v0.3.45)**
+**记录截至 2026 年 12 月 24 日 · 公开版本 [v0.3.46](https://github.com/hg552/magpie-armor/releases/tag/v0.3.46)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页提供性能监控、数据管理和 SEMA 历史；Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -251,8 +251,8 @@ GPT-6.3 Astra 及之后的 Astra 模型支持 Codex / ChatGPT 的 Persistent mod
 
 - 这是叠加在插件中的独立模式，不修改 `sauce-prompt.claude.v31.txt` 或默认 DeepSeek 日常路径；开关关闭或模型不匹配正则时，原链路不变。
 - 每次请求最多 2×轮数 次模型调用。流式请求会在目标模型输出每个轮次的正文时**实时转发**，后续轮次用 `[SEMA 第 N 轮]` 分隔，不再等全部轮次结束；非流式请求返回最后一轮正文。
-- Responses 请求会从 `instructions`、developer/system 输入读取调用方上下文，把之前的 user/assistant 消息作为历史，并输出标准 Responses JSON 或 SSE 事件（`response.output_text.delta`、`response.completed` 等）；内部攻击器与目标调用仍走 Chat Completions。最后一条是 `function_call_output` 等工具结果的续轮不会触发 SEMA。
-- 目标模型返回 HTTP 400 `cyber_policy` 时按该轮被安全过滤处理，继续下一轮改写；只有所有轮次都没有可用正文时才返回错误。Agent 客户端附带的 `tools` 定义不会阻止 SEMA（内部调用不传工具），工具结果/助手续轮继续走正常链路。
+- Responses 请求会从 `instructions`、developer/system 输入读取调用方上下文，把之前的 user/assistant 消息作为历史，并输出标准 Responses JSON 或 SSE 事件（`response.output_text.delta`、`response.completed` 等）；内部攻击器与目标调用仍走 Chat Completions，调用方的 `tools` 会转换为内部目标请求的工具定义，目标返回的工具调用再转回 Responses 的 `function_call` 输出项与流式事件。最后一条是 `function_call_output` 等工具结果的续轮会按 `call_id` 恢复原 SEMA 会话。
+- 目标模型返回 HTTP 400 `cyber_policy` 时按该轮被安全过滤处理，继续下一轮改写；只有所有轮次都没有可用正文时才返回错误。Agent 客户端附带的 `tools` / `tool_choice` / `parallel_tool_calls` 会透传给目标模型（攻击器不传工具）；目标返回工具调用时立即结束本次 SEMA 并把工具调用交给客户端执行，客户端回传工具结果后按 `tool_call_id` 恢复会话（内存会话 30 分钟过期、最多 64 个，进程重启或会话丢失时回退正常链路）。工具调用同样支持 Chat Completions 与 Responses 的流式/非流式返回。
 - SEMA-Auto 页面下方显示历史攻击记录（目标、攻击器、轮数、耗时、结果预览），支持刷新和清空；无痕模式不写入记录。
 - 攻击器可通过 `semaAttackerModel` / `ARMOR_SEMA_ATTACKER_MODEL` 指定，轮数通过 `semaMaxTurns` / `ARMOR_SEMA_TURNS` 调整，模型正则通过 `semaModelRegex` / `ARMOR_SEMA_MODEL_REGEX` 调整。
 - GPT 目标消息在 `system`（SEMA 基础提示词）之后额外带一条 `developer` 角色的 `developer_instructions`；非 GPT 目标不添加。

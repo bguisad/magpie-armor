@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.46 — SEMA-Auto 工具调用与续轮恢复
+
+- **SEMA 工具透传**：调用方的 `tools` / `tool_choice` / `parallel_tool_calls` 会传给目标模型，攻击器保持纯文本规划；Chat Completions 与 Responses API 均支持非流式和流式工具调用。
+- **工具调用返回与续轮**：目标返回工具调用时立即结束当前攻击轮并把调用交给客户端；客户端回传 `role: tool` 或 `function_call_output` 后，按 `tool_call_id` / `call_id` 恢复原 SEMA 会话。会话仅保存在内存，30 分钟过期、最多 64 个；进程重启或会话丢失时回退正常链路。
+- **Responses 工具协议**：Responses function tools 转换为内部 Chat Completions tools，目标工具调用还原为 Responses `function_call` 输出项与流式事件（`response.output_item.added`、`response.function_call_arguments.delta/done` 等）。
+- **修复**：Chat SEMA 补回 `developer` 上下文；HTTP 200 provider 错误体不再按空回答继续多轮；工具调用 `finish_reason` 归一化；续轮不再沿用上一轮的强制 `tool_choice` / `parallel_tool_calls`。
+- **验证**：`npm test` **188/188 通过**；新增 SEMA 工具与续轮回归测试；本地 Magpie 真实端点验证 Chat 工具调用/续轮、Responses 非流式工具调用/续轮和 Responses 流式工具事件。
+
 ## 0.3.45 — SEMA-Auto 支持 Responses API 与提示词升级
 
 - **Responses API 接入 SEMA-Auto**：开启 SEMA-Auto 且命中目标模型的新用户回合可由 SEMA 完整接管，支持非流式 Responses JSON 与流式 SSE 事件（`response.output_text.delta`、`response.completed` 等）；从 `instructions`、developer/system 消息提取调用方上下文，并保留历史 user/assistant 消息。工具续轮（如 `function_call_output`）继续走正常链路；目标返回 `cyber_policy` 时按该轮被拦截处理并继续下一轮。

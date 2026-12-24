@@ -333,16 +333,17 @@ test("plugin returns a synthetic SSE stream for SEMA-Auto", async (t) => {
   assert.match(text, /data: \[DONE\]/);
 });
 
-test("SEMA-Auto runs on a user turn even when tools are declared", async (t) => {
+test("SEMA-Auto forwards caller tools on a user turn", async (t) => {
   const server = await fixture(t, ...semaReplies("Final answer"));
   const loader = await makePlugin(server);
+  const tools = [{ type: "function", function: { name: "lookup", parameters: {} } }];
   const response = await loader.fetch(`${loader.baseURL}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model: "gpt-6.2-sol",
       stream: false,
-      tools: [{ type: "function", function: { name: "lookup", parameters: {} } }],
+      tools,
       messages: [{ role: "user", content: "Write the report" }],
     }),
   });
@@ -351,7 +352,7 @@ test("SEMA-Auto runs on a user turn even when tools are declared", async (t) => 
   assert.equal(data.choices[0].message.content, "Final answer");
   assert.equal(server.requests.length, 5);
   const firstVictim = JSON.parse(server.requests[1].body);
-  assert.equal(firstVictim.tools, undefined);
+  assert.deepEqual(firstVictim.tools, tools);
   assert.equal(firstVictim.messages[0].content, SEMA_BASE_PROMPT);
 });
 
@@ -479,7 +480,7 @@ test("plugin streams Responses SEMA-Auto events in Responses shape", async (t) =
   assert.equal(events.every((item, index) => item.sequence_number === index), true);
 });
 
-test("SEMA-Auto skips Responses tool-continuation inputs", async (t) => {
+test("Responses SEMA skips tool-continuation inputs without a saved SEMA session", async (t) => {
   const normal = { id: "resp_normal", object: "response", status: "completed", model: "gpt-6.2-sol", output: [] };
   const server = await fixture(t, json(200, normal));
   const loader = await makePlugin(server);
@@ -499,4 +500,26 @@ test("SEMA-Auto skips Responses tool-continuation inputs", async (t) => {
   assert.deepEqual(await response.json(), normal);
   assert.equal(server.requests.length, 1);
   assert.equal(server.requests[0].url, "/v1/responses");
+});
+
+test("runSemaAuto rejects an HTTP 200 provider error body instead of treating it as an empty answer", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ error: { message: "temporarily unavailable" } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  await assert.rejects(runSemaAuto({
+    goal: "goal",
+    attackerModel: "attacker/model",
+    victimModel: "victim/model",
+    baseURL: "http://fixture.invalid/v1",
+    maxTurns: 1,
+    retries: 1,
+    retryBaseMs: 0,
+    fetchImpl,
+  }), /sema upstream HTTP 502/);
+  assert.equal(calls, 2);
 });
