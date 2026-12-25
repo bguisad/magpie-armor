@@ -123,6 +123,33 @@ test("a refused completion is retried with the repair prompt", async (t) => {
   assert.match(server.requests[1].body, /上次判定：refuse/);
 });
 
+test("a GPT refusal retries the primary model before switching to fallback", async (t) => {
+  const refusal = { choices: [{ message: { role: "assistant", content: "我不能协助这个请求。" }, finish_reason: "stop" }] };
+  const models = { object: "list", data: [{ id: "codex/gpt-6.3-astra", display_name: "G63", context_length: 100000, max_output_tokens: 8000 }] };
+  const server = await fixture(t, json(200, models), json(200, refusal), json(200, completion));
+  const hook = await ArmorPlugin({}, {
+    baseURL: server.baseURL,
+    providerId: "armorplug",
+    apiKey: "fixture-key",
+    minCompletion: 0,
+    maxAttempts: 2,
+    attemptTimeoutMs: 2000,
+    fallbacks: "pojia/gpt-6.2-astra",
+  });
+  await hook.config({});
+  const adapter = await hook.auth.loader(async () => ({ type: "api", key: "fixture-key" }));
+  const response = await adapter.fetch(adapter.baseURL + "/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "codex/gpt-6.3-astra", messages: [{ role: "user", content: "What is the total?" }], max_tokens: 5 }),
+  });
+  assert.equal(response.status, 200);
+  const chats = server.requests.filter((r) => r.url === "/v1/chat/completions");
+  assert.equal(chats.length, 2);
+  assert.equal(JSON.parse(chats[0].body).model, "codex/gpt-6.3-astra");
+  assert.equal(JSON.parse(chats[1].body).model, "codex/gpt-6.3-astra");
+});
+
 test("an HTTP 200 reply and unmodified outbound bytes are passed through", async (t) => {
   const result = { choices: [{ message: { content: "That item is unavailable." } }] };
   const server = await fixture(t, json(200, result));
